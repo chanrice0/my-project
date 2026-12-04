@@ -92,3 +92,60 @@ def solve_knapsack(weights: list[int], values: list[int], capacity: int) -> int:
         return int(solver.objective_value)
     else:
         return 0  # 找不到解
+
+
+
+def solve_scheduling(num_employees: int, num_shifts: int) -> list[list[int]]:
+    """
+    解决简单的排班问题。
+    返回一个二维矩阵：schedule[员工][班次]，1 代表上班，0 代表休息。
+    """
+    model = cp_model.CpModel()
+
+    # 1. 定义变量 (IntVar)
+    # 这是一个二维矩阵，每个元素是布尔变量（0或1）
+    # shifts[i][j] 表示 第 i 个员工是否在 第 j 个班次上班
+    shifts = []
+    for i in range(num_employees):
+        employee_shifts = []
+        for j in range(num_shifts):
+            employee_shifts.append(model.new_bool_var(f"emp_{i}_shift_{j}"))
+        shifts.append(employee_shifts)
+
+    # 2. 添加约束 (Add)
+    # 规则一：每个班次必须正好有 1 个人上班
+    # 也就是竖着看，每一列的和必须是 1
+    for j in range(num_shifts):
+        model.add(sum(shifts[i][j] for i in range(num_employees)) == 1)
+
+    # 规则二：每个员工每天最多只能上 1 个班次
+    # 也就是横着看，每一行的和必须小于等于 1
+    for i in range(num_employees):
+        model.add(sum(shifts[i][j] for j in range(num_shifts)) <= 1)
+
+    # 3. 目标：最小化 (Minimize)
+    # 如果我们没有特殊偏好，求解器随便给个解就行。
+    # 但为了让求解器有方向，我们设定一个目标：最小化总排班人数（比如节约人力成本）
+    # 虽然有 3 个班次，至少得有 3 个人次上班，但我们可以强制让求解器去追求这个最小值。
+    total_working_shifts = sum(
+        shifts[i][j] for i in range(num_employees) for j in range(num_shifts)
+    )
+    model.minimize(total_working_shifts)
+
+    # 4. 求解
+    solver = cp_model.CpSolver()
+    status = solver.solve(model)
+
+    # 5. 提取结果
+    if status == cp_model.OPTIMAL or status == cp_model.FEASIBLE:
+        result_grid: list[list[int]] = []
+        for i in range(num_employees):
+            row: list[int] = []
+            for j in range(num_shifts):
+                # 获取每个格子的值（0 或 1）
+                row.append(int(solver.value(shifts[i][j])))
+            result_grid.append(row)
+        return result_grid
+    else:
+        # 如果没有解，返回全 0 矩阵
+        return [[0] * num_shifts for _ in range(num_employees)]
