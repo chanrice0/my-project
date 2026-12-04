@@ -57,3 +57,38 @@ def solve_sudoku(puzzle: list[list[int]]) -> list[list[int]] | None:
         return final_grid
     else:
         return None  # 无解
+
+
+
+def solve_knapsack(weights: list[int], values: list[int], capacity: int) -> int:
+    """
+    解决 0-1 背包问题。
+    返回在容量限制下能装下的最大总价值。
+    """
+    model = cp_model.CpModel()
+    n = len(weights)
+
+    # 1. 定义变量 (IntVar)
+    # 每个物品只有“拿(1)”或“不拿(0)”两种状态，所以用布尔变量
+    # x[i] == 1 代表拿第 i 个物品，0 代表不拿
+    x = [model.new_bool_var(f"item_{i}") for i in range(n)]
+
+    # 2. 添加约束 (Add)
+    # 总重量不能超过背包容量
+    # sum 里面计算的是：如果拿了这件物品(1)，就算它的重量，不拿(0)就不算
+    model.add(sum(weights[i] * x[i] for i in range(n)) <= capacity)
+
+    # 3. 目标：最大化总价值 (Maximize)
+    # 我们要让 sum(物品价值 * 拿不拿) 这个值尽可能大
+    model.maximize(sum(values[i] * x[i] for i in range(n)))
+
+    # 4. 求解
+    solver = cp_model.CpSolver()
+    status = solver.solve(model)
+
+    # 5. 提取结果
+    if status == cp_model.OPTIMAL or status == cp_model.FEASIBLE:
+        # 因为我们求的是总价值，直接把目标函数的结果返回即可
+        return int(solver.objective_value)
+    else:
+        return 0  # 找不到解
