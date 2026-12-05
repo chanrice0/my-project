@@ -1,7 +1,10 @@
-import random
 import math
+import random
+
 import matplotlib.pyplot as plt
+
 from my_project.tsp import solve_cvrp
+
 
 def generate_random_cvrp(n_customers: int):
     coords = [(50, 50)] # 仓库固定在中心 (50, 50)
@@ -17,7 +20,7 @@ def generate_random_cvrp(n_customers: int):
         for j in range(len(coords)):
             if i != j:
                 dist = math.sqrt((coords[i][0] - coords[j][0])**2 + (coords[i][1] - coords[j][1])**2)
-                matrix[i][j] = int(round(dist))
+                matrix[i][j] = round(dist)
                 
     return coords, demands, matrix
 

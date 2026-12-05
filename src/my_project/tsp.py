@@ -1,6 +1,10 @@
+import math
+import random
 import time
 
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2  # type: ignore
+from ortools.sat.python import cp_model
+from sklearn.cluster import KMeans  # type: ignore
 
 
 # ----------------- 版本一：动态规划 (DP) -----------------
@@ -200,3 +204,190 @@ def solve_cvrp(
         total_distance += route_distance
 
     return routes, int(total_distance), end_time - start_time
+
+
+
+def solve_cvrp_clustered(
+    dist_matrix: list[list[int]], 
+    coords: list[tuple[int, int]], 
+    demands: list[int], 
+    vehicle_capacity: int, 
+    num_clusters: int
+) -> tuple[list[list[int]], int, float]:
+    """
+    先聚类，再分别求解各个区域的 CVRP。
+    假设每个聚类区域分配 1 辆车（这里简化处理）。
+    """
+    start_time = time.perf_counter()
+    
+    # 1. 把坐标给 KMeans 进行聚类
+    # 注意：我们给的是客户点，不包括仓库点(0)
+    customer_coords = coords[1:]
+    kmeans = KMeans(n_clusters=num_clusters, random_state=42, n_init="auto")
+    labels = kmeans.fit_predict(customer_coords)
+    
+    # 2. 按聚类结果把客户分到不同区域
+    clusters: dict[int, list[int]] = {i: [] for i in range(num_clusters)}
+    for idx, label in enumerate(labels):
+        actual_node_id = idx + 1 # 加 1 是因为跳过了仓库 0
+        clusters[label].append(actual_node_id)
+        
+    final_routes = []
+    total_dist = 0
+    
+    # 3. 对每个区域单独用 OR-Tools 求解
+    for nodes in clusters.values():
+        if not nodes:
+            continue
+            
+        # 每个区域的节点 = 仓库(0) + 该区域的客户
+        local_nodes = [0] + nodes
+        
+        # 提取局部距离矩阵
+        local_matrix = [[dist_matrix[i][j] for j in local_nodes] for i in local_nodes]
+        local_demands = [demands[i] for i in local_nodes]
+        
+        # 估算这个区域需要几辆车
+        total_cluster_demand = sum(local_demands)
+        v_count = max(1, math.ceil(total_cluster_demand / vehicle_capacity))
+        
+        # 调用我们之前写好的 solve_cvrp
+        # 注意：为了演示，这里每辆车跑一个集群，限制时间 2 秒
+        sub_routes, sub_dist, _ = solve_cvrp(
+            local_matrix, local_demands, vehicle_capacity, v_count
+        )
+        
+        # 把局部的节点 ID 映射回全局 ID
+        for route in sub_routes:
+            if len(route) > 2:
+                global_route = [local_nodes[node_idx] for node_idx in route]
+                final_routes.append(global_route)
+        total_dist += sub_dist
+        
+    end_time = time.perf_counter()
+    return final_routes, total_dist, end_time - start_time
+
+
+def solve_cvrp_column_generation_simplified(
+    dist_matrix: list[list[int]], 
+    demands: list[int], 
+    vehicle_capacity: int, 
+    num_vehicles: int,
+    pool_size: int = 500
+) -> tuple[list[list[int]], int, float]:
+    """
+    简化版列生成：
+    1. 随机生成大量满足容量约束的局部路线（生成候选列）。
+    2. 用 CP-SAT 做集合覆盖：选出最少的路线，覆盖所有客户，总距离最短。
+    """
+    start_time = time.perf_counter()
+    n = len(dist_matrix)
+    list(range(1, n))
+    
+    # # 1.1 生成路线池（启发式生成候选列）这个方法随机生成的路线不好：在剩下的所有客户里闭着眼睛摸一个。
+    # route_pool = []
+    # for _ in range(pool_size):
+    #     # 随机打乱客户，贪心塞入，直到容量满
+    #     random.shuffle(customers)
+    #     route = [0]
+    #     current_load = 0
+    #     for cust in customers:
+    #         if current_load + demands[cust] <= vehicle_capacity:
+    #             route.append(cust)
+    #             current_load += demands[cust]
+    #     route.append(0)
+    #     if len(route) > 2:
+    #         route_pool.append(route)
+        
+    # 1.2 生成路线池（带地理感知的启发式生成候选列）：睁着眼睛看，从离我最近的 5 个客户里挑一个顺路的。
+    route_pool = []
+    
+    # 为了让每次生成的路线稍微不同，我们多循环几次
+    for _ in range(pool_size):
+        unvisited = list(range(1, n))
+        route = [0]
+        current_load = 0
+        current_node = 0
+        
+        while unvisited:
+            # 【核心优化】：找出离当前点最近的几个未访问客户
+            # 按距离对 unvisited 进行排序
+            unvisited.sort(key=lambda c: dist_matrix[current_node][c])
+            
+            # 从最近的 5 个客户里随机挑一个（保留一定的随机性，防止每次都生成一模一样的路线）
+            # 如果剩下的客户不到 5 个，就全挑
+            k = min(5, len(unvisited))
+            chosen_cust = random.choice(unvisited[:k])
+            
+            # 检查容量装不装得下
+            if current_load + demands[chosen_cust] <= vehicle_capacity:
+                route.append(chosen_cust)
+                current_load += demands[chosen_cust]
+                unvisited.remove(chosen_cust)
+                current_node = chosen_cust
+            else:
+                # 装不下了，这辆车回仓库
+                route.append(0)
+                # 记录这条路线（必须至少访问了1个客户）
+                if len(route) > 2:
+                    route_pool.append(route)
+                
+                # 派下一辆车
+                route = [0]
+                current_load = 0
+                current_node = 0
+       
+        # 循环结束时，把最后一辆车也记下来
+        if len(route) > 2:
+            route.append(0)
+            route_pool.append(route)   
+     
+    # 去重（防止完全一样的路线）
+    unique_pool = []
+    for r in route_pool:
+        if r not in unique_pool:
+            unique_pool.append(r)
+            
+    # 2. 用 CP-SAT 做集合覆盖
+    model = cp_model.CpModel()
+    # 每个路线有一个布尔变量：选还是不选
+    route_vars = [model.new_bool_var(f"route_{i}") for i in range(len(unique_pool))]
+    
+    # 约束：每个客户必须被覆盖至少 1 次
+    for cust in range(1, n):
+        covering_routes = [route_vars[i] for i, r in enumerate(unique_pool) if cust in r]
+        if not covering_routes:
+            # 如果找不到覆盖该客户的路线，直接返回空
+            return [], 0, time.perf_counter() - start_time
+        model.add(sum(covering_routes) >= 1)
+        
+    # 约束：选出的路线总数不能超过车辆数
+    model.add(sum(route_vars) <= num_vehicles)
+    
+    # 目标：最小化总距离
+    route_costs = []
+    for r in unique_pool:
+        cost = sum(dist_matrix[r[i]][r[i+1]] for i in range(len(r)-1))
+        route_costs.append(cost)
+    model.minimize(sum(route_vars[i] * route_costs[i] for i in range(len(unique_pool))))
+    
+    # 3. 求解
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = 10.0
+    status = solver.solve(model)
+    
+    end_time = time.perf_counter()
+    
+    if status == cp_model.OPTIMAL or status == cp_model.FEASIBLE:
+        selected_routes = []
+        total_dist = 0
+        for i, var in enumerate(route_vars):
+            if solver.value(var) == 1:
+                selected_routes.append(unique_pool[i])
+                total_dist += route_costs[i]
+        return selected_routes, total_dist, end_time - start_time
+    else:
+        return [], 0, end_time - start_time
+'''这个算法还是不够快，如何在工程上优化？当有 3000 条路线、500 个客户时，每一次遍历都在做 in 检查，
+这直接触发了 30 万次 Python 列表遍历，导致生成模型极其缓慢。工业界不会这么写。工业界会把每个客户能
+被哪些路线覆盖，存成一个 dict 哈希表，把查询时间从 O(N) 降到 O(1)。'''
