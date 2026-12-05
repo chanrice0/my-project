@@ -1,6 +1,6 @@
 import time
 
-from ortools.constraint_solver import pywrapcp, routing_enums_pb2 # type: ignore
+from ortools.constraint_solver import pywrapcp, routing_enums_pb2  # type: ignore
 
 
 # ----------------- 版本一：动态规划 (DP) -----------------
@@ -113,3 +113,90 @@ def solve_tsp_routing(dist_matrix: list[list[int]]) -> tuple[list[int], int, flo
     else:
         end_time = time.perf_counter()
         return [], 0, end_time - start_time
+
+
+
+def solve_cvrp(
+    dist_matrix: list[list[int]], 
+    demands: list[int], 
+    vehicle_capacity: int, 
+    num_vehicles: int
+) -> tuple[list[list[int]], int, float]:
+    """
+    解决 CVRP 问题。
+    返回: (每辆车的路线, 总距离, 耗时)
+    """
+    start_time = time.perf_counter()
+    n = len(dist_matrix)
+
+    # 1. 创建管理器和模型（注意这里不再只有 1 辆车了）
+    manager = pywrapcp.RoutingIndexManager(n, num_vehicles, 0)
+    routing = pywrapcp.RoutingModel(manager)
+
+    # 2. 注册距离回调
+    def distance_callback(from_index: int, to_index: int) -> int:
+        from_node = manager.IndexToNode(from_index)
+        to_node = manager.IndexToNode(to_index)
+        return dist_matrix[from_node][to_node]
+
+    transit_callback_index = routing.RegisterTransitCallback(distance_callback)
+    routing.SetArcCostEvaluatorOfAllVehicles(transit_callback_index)
+
+    # ------------------ 核心：容量约束 ------------------
+    # 注册需求回调函数，用来告诉求解器每个点需要卸多少货
+    def demand_callback(from_index: int) -> int:
+        from_node = manager.IndexToNode(from_index)
+        return demands[from_node]
+
+    demand_callback_index = routing.RegisterUnaryTransitCallback(demand_callback)
+
+    # 给求解器加上“容量维度”
+    # 意思就是：每辆车走的路线上，累加的需求量不能超过 vehicle_capacity
+    routing.AddDimensionWithVehicleCapacity(
+        demand_callback_index,
+        0,  # null capacity slack（不需要额外弹性）
+        [vehicle_capacity] * num_vehicles,  # 每辆车的最大容量
+        True,  # 车辆从 0 开始计算剩余容量
+        "Capacity",
+    )
+    # ----------------------------------------------------
+
+    # 3. 设置搜索策略
+    search_parameters = pywrapcp.DefaultRoutingSearchParameters()
+    search_parameters.first_solution_strategy = (
+        routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
+    )
+    # 为了尽量少用车，可以加一个引导策略
+    search_parameters.local_search_metaheuristic = (
+        routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
+    )
+    search_parameters.time_limit.FromSeconds(2) # 给它 2 秒的求解时间
+
+    # 4. 求解
+    solution = routing.SolveWithParameters(search_parameters)
+    end_time = time.perf_counter()
+
+    if not solution:
+        return [], 0, end_time - start_time
+
+    # 5. 提取每辆车的路线
+    routes = []
+    total_distance = 0
+    for vehicle_id in range(num_vehicles):
+        index = routing.Start(vehicle_id)
+        route = []
+        route_distance = 0
+        
+        while not routing.IsEnd(index):
+            node = manager.IndexToNode(index)
+            route.append(node)
+            previous_index = index
+            index = solution.Value(routing.NextVar(index))
+            route_distance += routing.GetArcCostForVehicle(previous_index, index, vehicle_id)
+            
+        # 把最后回到起点的 0 也加上
+        route.append(manager.IndexToNode(index))
+        routes.append(route)
+        total_distance += route_distance
+
+    return routes, int(total_distance), end_time - start_time

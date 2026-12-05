@@ -1,5 +1,7 @@
 import random
+
 from my_project.tsp import solve_tsp_dp, solve_tsp_routing
+
 
 def generate_random_matrix(n: int) -> list[list[int]]:
     """生成一个对称的随机距离矩阵"""
@@ -20,13 +22,13 @@ if __name__ == "__main__":
 
     # 1. 跑 DP
     path_dp, dist_dp, time_dp = solve_tsp_dp(matrix)
-    print(f"【DP 版本】")
+    print("【DP 版本】")
     print(f"最短距离: {dist_dp}")
     print(f"耗时: {time_dp * 1000:.2f} 毫秒\n")
 
     # 2. 跑 OR-Tools Routing
     path_rt, dist_rt, time_rt = solve_tsp_routing(matrix)
-    print(f"【OR-Tools 版本】")
+    print("【OR-Tools 版本】")
     print(f"最短距离: {dist_rt}")
     print(f"耗时: {time_rt * 1000:.2f} 毫秒\n")
 
