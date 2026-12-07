@@ -1,4 +1,4 @@
-from my_project.classic_models import solve_min_cost_flow, solve_facility_location
+from my_project.classic_models import solve_facility_location, solve_min_cost_flow
 
 if __name__ == "__main__":
     print("--- 1. 网络流演示 ---")
