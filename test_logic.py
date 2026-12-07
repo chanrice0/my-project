@@ -1,4 +1,8 @@
-from advanced_modeling.logic_models import solve_big_m_demo, solve_indicator_demo, solve_symmetry_breaking
+from advanced_modeling.logic_models import (
+    solve_big_m_demo,
+    solve_indicator_demo,
+    solve_symmetry_breaking,
+)
 
 
 def test_big_m():
